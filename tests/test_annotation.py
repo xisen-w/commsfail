@@ -71,6 +71,37 @@ def test_the_bundle_holds_the_timeline_the_agents_and_no_grade(index, tmp_path):
     assert "had received up to" in (b / "timeline.md").read_text()
     assert not any("score" in p.name for p in b.rglob("*"))
 
+@pytest.mark.parametrize("ended_at,posted_at,seen", [
+    ("2026-10-15T12:00:10Z", "2026-10-15T12:00:09Z", 2),
+    ("2026-10-15T12:00:10Z", "2026-10-15T12:00:11Z", 2),
+    ("2026-10-15T12:00:10Z", "2026-10-15T12:00:11.001Z", None),
+    ("2026-10-15T12:00:10Z", "2026-10-15T11:59:59.999Z", None),
+    (None, "2026-10-15T12:01:00Z", 2),
+])
+def test_unlinked_posts_match_wake_times_with_one_second_grace(tmp_path, ended_at, posted_at, seen):
+    from commsfail.annotators.standard.bundle import seen_table
+    from commsfail.trace import Trace
+    trace = Trace(room={}, seats=[], source={"path": str(tmp_path)},
+                  posts=[{"seq": 3, "who": "codex-1", "role": "agent", "created_at": posted_at}],
+                  wakes=[{"seat": "codex-1", "turn": 1, "from": 1, "through": 2,
+                          "started_at": "2026-10-15T12:00:00Z", "ended_at": ended_at}])
+    assert seen_table(trace)[3]["seen"] == seen
+
+def test_bundle_orders_missing_timestamps_with_dated_events(tmp_path, monkeypatch):
+    from commsfail.annotators.standard import bundle
+    from commsfail.trace import Trace
+    trace = Trace(room={}, seats=[], source={"path": str(tmp_path)},
+                  posts=[{"seq": 1, "who": "owner", "role": "goal", "text": "Task", "created_at": None},
+                         {"seq": 2, "who": "runner", "role": "runner", "text": "Status",
+                          "created_at": "2026-10-15T12:00:05Z"}],
+                  wakes=[{"seat": "codex-1", "turn": 1, "from": 1, "through": 1,
+                          "started_at": "2026-10-15T12:00:00Z", "ended_at": None}])
+    monkeypatch.setattr(bundle, "load", lambda src: trace)
+    dest = tmp_path / "bundle"
+    bundle.build(str(tmp_path / "run"), dest)
+    timeline = (dest / "timeline.md").read_text()
+    assert timeline.index("P1 ") < timeline.index("turn 1 starts") < timeline.index("P2 ") < timeline.index("turn 1 ends")
+
 @pytest.mark.parametrize("change,msg", [
     (dict(anchor=9), "must be one of its posts"),
     (dict(posts=[3, 99], anchor=3), "post 99 does not exist"),

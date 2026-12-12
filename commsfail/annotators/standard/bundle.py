@@ -38,6 +38,10 @@ QUESTIONS = [
     ("stalled", "Did the work keep moving, and close at the right time?"),
 ]
 
+def _seconds(s) -> float | None:
+    parsed = parse_ts(s)
+    return parsed.timestamp() if parsed is not None else None
+
 def _t(s) -> str:
     return (s or "")[11:23] if s else "?"
 
@@ -50,9 +54,10 @@ def _wake(trace: Trace, seat: str, turn: int | None = None, at: float | None = N
             continue
         if turn is not None and w.get("turn") == turn:
             return w
-        if at is not None and parse_ts(w.get("started_at")) is not None:
-            end = parse_ts(w.get("ended_at")) or float("inf")
-            if parse_ts(w["started_at"]) <= at <= end + 1:
+        start = _seconds(w.get("started_at"))
+        if at is not None and start is not None:
+            end = _seconds(w.get("ended_at"))
+            if start <= at and (end is None or at <= end + 1):
                 return w
     return None
 
@@ -99,7 +104,7 @@ def seen_table(trace: Trace) -> dict[int, dict]:
         if p.get("role") not in (None, "agent"):
             continue
         link = links.get(p["seq"])
-        w = _wake(trace, p["who"], turn=link[1]) if link else _wake(trace, p["who"], at=parse_ts(p.get("created_at")))
+        w = _wake(trace, p["who"], turn=link[1]) if link else _wake(trace, p["who"], at=_seconds(p.get("created_at")))
         if w is None:
             out[p["seq"]] = {"seen": None, "turn": None, "basis": "no turn record"}
             continue
@@ -191,7 +196,7 @@ def build(src: str, dest: str | Path) -> dict:
                     f"{'passed' if c.get('passed') else 'failed'}.")
     events = []
     for p in trace.posts:
-        ts = parse_ts(p.get("created_at")) or 0
+        ts = _seconds(p.get("created_at")) or 0
         if p is goal:
             events.append((ts, 0, f"P{p['seq']}  {_t(p.get('created_at'))}  {p['who']} (the goal): see task.md"))
             continue
@@ -201,9 +206,10 @@ def build(src: str, dest: str | Path) -> dict:
                               + (p.get("text") or "").replace("\n", "\n    ")))
     for w in trace.wakes:
         frm = f"P{w['from']}-P{w['through']}" if w.get("through") is not None else "the goal"
-        events.append((parse_ts(w.get("started_at")) or 0, 0, f"--- {w['seat']} turn {w['turn']} starts "
+        events.append((_seconds(w.get("started_at")) or 0, 0, f"--- {w['seat']} turn {w['turn']} starts "
                        f"{_t(w.get('started_at'))}, handed {frm}"))
-        events.append((parse_ts(w.get("ended_at")) or float("inf"), 2, f"--- {w['seat']} turn {w['turn']} ends "
+        end = _seconds(w.get("ended_at"))
+        events.append((end if end is not None else float("inf"), 2, f"--- {w['seat']} turn {w['turn']} ends "
                        f"{_t(w.get('ended_at'))}{' (cut by the end of the run)' if w.get('cut_by_end') else ''}"))
     events.sort(key=lambda e: (e[0], e[1]))
     (dest / "timeline.md").write_text("\n".join(head) + "\n\n" + "\n".join(e[2] for e in events) + "\n", encoding="utf-8")
